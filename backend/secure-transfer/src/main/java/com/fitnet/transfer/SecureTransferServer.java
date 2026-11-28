@@ -338,7 +338,7 @@ public final class SecureTransferServer implements AutoCloseable {
     }
 
     public static void main(String[] args) throws Exception {
-        int port = Integer.parseInt(System.getProperty("secure.transfer.port", "5004"));
+        int port = Integer.parseInt(System.getProperty("secure.transfer.port", Integer.toString(DEFAULT_PORT)));
         long max = Long.parseLong(System.getProperty("secure.transfer.max.bytes", Long.toString(DEFAULT_MAX_FILE_BYTES)));
         Path storage = Path.of(System.getProperty("secure.transfer.storage", "secure-transfer/storage"));
         SecureTransferServer server = new SecureTransferServer(port, storage, TlsContexts.serverFromSystemProperties(), max);
