@@ -167,6 +167,18 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
         return clientExecutor.isTerminated();
     }
 
+    /** Runs the executor-based demonstration server until the process stops. */
+    public static void main(String[] args) throws IOException {
+        int configuredPort = Integer.getInteger("concurrent.port", DEFAULT_PORT);
+        int configuredPoolSize = Integer.getInteger(
+                "concurrent.pool.size", DEFAULT_POOL_SIZE);
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(
+                configuredPort, configuredPoolSize);
+        Runtime.getRuntime().addShutdownHook(new Thread(
+                server::close, "fitnet-concurrent-shutdown"));
+        server.start();
+    }
+
     private static void closeQuietly(AutoCloseable closeable) {
         if (closeable == null) {
             return;

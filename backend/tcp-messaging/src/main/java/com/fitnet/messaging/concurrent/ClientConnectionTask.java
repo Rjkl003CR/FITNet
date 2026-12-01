@@ -42,6 +42,7 @@ final class ClientConnectionTask implements Runnable, AutoCloseable {
             if (!register(input.readLine())) {
                 return;
             }
+            log("connected");
             String command;
             while ((command = input.readLine()) != null) {
                 if (!processCommand(command)) {
@@ -54,6 +55,9 @@ final class ClientConnectionTask implements Runnable, AutoCloseable {
             }
         } finally {
             registry.unregister(username, this);
+            if (username != null) {
+                log("disconnected");
+            }
             onDisconnect.run();
         }
     }
@@ -85,6 +89,11 @@ final class ClientConnectionTask implements Runnable, AutoCloseable {
 
     private static boolean isValidUsername(String username) {
         return username.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,31}");
+    }
+
+    private void log(String event) {
+        System.out.printf("[%s] %s %s%n",
+                Thread.currentThread().getName(), username, event);
     }
 
     private boolean processCommand(String command) {
