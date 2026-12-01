@@ -28,6 +28,7 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
     private final int port;
     private final ExecutorService clientExecutor;
     private final Set<Socket> connectedSockets = ConcurrentHashMap.newKeySet();
+    private final ClientRegistry clientRegistry = new ClientRegistry();
     private final Object lifecycleLock = new Object();
 
     private volatile boolean running;
@@ -86,6 +87,14 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
         return connectedSockets.size();
     }
 
+    public int getRegisteredClientCount() {
+        return clientRegistry.size();
+    }
+
+    public Set<String> getRegisteredUsernames() {
+        return clientRegistry.usernames();
+    }
+
     public boolean isRunning() {
         return running;
     }
@@ -97,7 +106,7 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
                 connectedSockets.add(client);
                 try {
                     clientExecutor.execute(new ClientConnectionTask(
-                            client, () -> connectedSockets.remove(client)));
+                            client, clientRegistry, () -> connectedSockets.remove(client)));
                 } catch (RuntimeException error) {
                     connectedSockets.remove(client);
                     closeQuietly(client);

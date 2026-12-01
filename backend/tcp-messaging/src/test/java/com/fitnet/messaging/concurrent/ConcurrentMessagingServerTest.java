@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +48,29 @@ class ConcurrentMessagingServerTest {
                 () -> new ConcurrentMessagingServer(6001, 0));
     }
 
+    @Test
+    @Timeout(10)
+    void registersUniqueUsernamesAndRemovesThemOnDisconnect() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 3);
+        Thread serverThread = Thread.ofPlatform()
+                .name("concurrent-registry-test")
+                .start(() -> startUnchecked(server));
+
+        try {
+            awaitRunning(server);
+            try (Socket alice = joinedClient(server, "alice");
+                 Socket bob = joinedClient(server, "bob");
+                 Socket duplicateAlice = joinedClient(server, "alice")) {
+                awaitRegisteredCount(server, 2);
+                assertEquals(Set.of("alice", "bob"), server.getRegisteredUsernames());
+            }
+            awaitRegisteredCount(server, 0);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+    }
+
     private static void startUnchecked(ConcurrentMessagingServer server) {
         try {
             server.start();
@@ -72,5 +97,23 @@ class ConcurrentMessagingServerTest {
             Thread.sleep(10);
         }
         assertEquals(expected, server.getConnectedClientCount());
+    }
+
+    private static Socket joinedClient(ConcurrentMessagingServer server, String username)
+            throws Exception {
+        Socket socket = new Socket("127.0.0.1", server.getPort());
+        socket.getOutputStream().write(("JOIN|" + username + "\n")
+                .getBytes(StandardCharsets.UTF_8));
+        socket.getOutputStream().flush();
+        return socket;
+    }
+
+    private static void awaitRegisteredCount(ConcurrentMessagingServer server, int expected)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (server.getRegisteredClientCount() != expected && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(expected, server.getRegisteredClientCount());
     }
 }
