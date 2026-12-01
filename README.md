@@ -381,6 +381,53 @@ mvn clean install
 
 Run the Gateway and required networking modules according to their implementation and configuration.
 
+### Run the live UDP Presence dashboard
+
+Use four PowerShell terminals from the repository root. Stop any standalone
+`PresenceServer` before starting the Gateway so UDP port 5002 is available.
+
+In the Gateway terminal, build the reactor and start the Gateway:
+
+```powershell
+mvn -f backend/pom.xml test
+java '-Dpresence.port=5002' '-Dgateway.frontend.origin=http://localhost:3000' -cp 'backend/gateway/target/classes;backend/tcp-messaging/target/classes;backend/shared/target/classes;backend/secure-transfer/target/classes;backend/udp-presence/target/classes' com.fitnet.gateway.GatewayServer
+```
+
+The Gateway owns the UDP server and exposes its registry at
+`http://127.0.0.1:8080/api/presence/users`. Set `-Dpresence.port` to change
+the default UDP port 5002, or use `0` for an ephemeral port. The Gateway
+prints the bound UDP port at startup. Give both clients that same port.
+The presence demo can run with just the Gateway and the two heartbeat clients.
+This checkout ships TCP messaging as compiled classes under
+`backend/tcp-messaging/target`. Use `test` without `clean` so the
+Gateway can build against those classes.
+
+In the frontend terminal:
+
+```powershell
+cd frontend
+npm.cmd ci
+$env:NEXT_PUBLIC_PRESENCE_API_BASE_URL = 'http://127.0.0.1:8080'
+npm.cmd run dev
+```
+
+Open [the presence dashboard](http://localhost:3000/presence). Use that exact
+frontend origin to match the Gateway's CORS setting. The page initially shows
+an empty registry when the Gateway has just started.
+
+In the two remaining terminals, run one command per terminal:
+
+```powershell
+java -cp backend/udp-presence/target/classes com.fitnet.presence.HeartbeatClient student01 127.0.0.1 5002
+java -cp backend/udp-presence/target/classes com.fitnet.presence.HeartbeatClient student02 127.0.0.1 5002
+```
+
+Both users should appear ONLINE. Stop only `student01` with Ctrl+C. The
+Gateway marks that user OFFLINE 10 seconds after the last heartbeat, on the
+next 250 ms sweep, and preserves its last-seen time. The dashboard polls
+every 5 seconds and also offers manual refresh. Restart `student01` with the
+same command and check that the same row returns to ONLINE with a newer timestamp.
+
 ---
 
 ## 9. Git Workflow

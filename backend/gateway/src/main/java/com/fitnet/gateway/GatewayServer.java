@@ -1,6 +1,8 @@
 package com.fitnet.gateway;
 
 import com.fitnet.messaging.TcpMessagingClient;
+import com.fitnet.presence.PresenceProvider;
+import com.fitnet.presence.PresenceServer;
 import com.fitnet.transfer.FileMetadata;
 import com.fitnet.transfer.SecureTransferClient;
 import com.fitnet.transfer.TransferException;
@@ -19,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -26,48 +29,98 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.CountDownLatch;
 
-/** Local HTTP bridge between the Next.js browser UI and the TLS file server. */
+/** Local bridge between the Next.js browser UI and the Java networking modules. */
 public final class GatewayServer implements AutoCloseable {
     private static final int DEFAULT_PORT = 8080;
     private static final long MAX_UPLOAD_BYTES = 500L * 1024 * 1024;
     private final int port;
     private final String frontendOrigin;
     private final SecureTransferClient transferClient;
+    private final int presencePort;
+    private final Duration presenceTimeout;
+    private final Duration presenceSweep;
+    private PresenceServer presenceServer;
     private HttpServer server;
     private WebSocketServer webSocketServer;
     private ExecutorService executor;
 
     public GatewayServer(int port, String frontendOrigin, SecureTransferClient transferClient) {
+        this(port, frontendOrigin, transferClient,
+                Integer.parseInt(System.getProperty("presence.port", port == 0 ? "0" : "5002")),
+                Duration.ofSeconds(10), Duration.ofMillis(250));
+    }
+
+    GatewayServer(int port, String frontendOrigin, SecureTransferClient transferClient,
+                  int presencePort, Duration presenceTimeout, Duration presenceSweep) {
         if (port < 0 || port > 65535) throw new IllegalArgumentException("Port must be between 0 and 65535");
         this.port = port;
         this.frontendOrigin = frontendOrigin;
         this.transferClient = transferClient;
+        this.presencePort = presencePort;
+        this.presenceTimeout = presenceTimeout;
+        this.presenceSweep = presenceSweep;
     }
 
     public synchronized void start() throws IOException {
         if (server != null) return;
-        server = HttpServer.create(new InetSocketAddress(
-                System.getProperty("gateway.bind", "127.0.0.1"), port), 32);
-        server.createContext("/api/files", this::handleFiles);
-        executor = Executors.newFixedThreadPool(8, task -> {
-            Thread thread = new Thread(task, "fitnet-gateway-http");
-            thread.setDaemon(true);
-            return thread;
-        });
-        server.setExecutor(executor);
-        server.start();
-        webSocketServer = new WebSocketServer(
-                port == 0
-                        ? 0
-                        : Integer.parseInt(System.getProperty("gateway.websocket.port", "8081")),
-                System.getProperty("tcp.host", "127.0.0.1"),
-                Integer.parseInt(System.getProperty("tcp.port", "6000")));
-        webSocketServer.start();
+        try {
+            presenceServer = new PresenceServer(presencePort, presenceTimeout, presenceSweep);
+            presenceServer.start();
+            PresenceProvider presence = presenceServer.presence();
+            server = HttpServer.create(new InetSocketAddress(
+                    System.getProperty("gateway.bind", "127.0.0.1"), port), 32);
+            server.createContext("/api/files", this::handleFiles);
+            server.createContext("/api/presence/users", exchange -> handlePresence(exchange, presence));
+            executor = Executors.newFixedThreadPool(8, task -> {
+                Thread thread = new Thread(task, "fitnet-gateway-http");
+                thread.setDaemon(true);
+                return thread;
+            });
+            server.setExecutor(executor);
+            server.start();
+            webSocketServer = new WebSocketServer(
+                    port == 0
+                            ? 0
+                            : Integer.parseInt(System.getProperty("gateway.websocket.port", "8081")),
+                    System.getProperty("tcp.host", "127.0.0.1"),
+                    Integer.parseInt(System.getProperty("tcp.port", "6000")));
+            webSocketServer.start();
+        } catch (IOException | RuntimeException e) {
+            close();
+            throw e;
+        }
     }
 
     public synchronized int getPort() {
         if (server == null) throw new IllegalStateException("Gateway has not started");
         return server.getAddress().getPort();
+    }
+
+    synchronized int getPresencePort() {
+        if (presenceServer == null) throw new IllegalStateException("Gateway has not started");
+        return presenceServer.getPort();
+    }
+
+    private void handlePresence(HttpExchange exchange, PresenceProvider presence) throws IOException {
+        try {
+            addCorsHeaders(exchange);
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            if (!"/api/presence/users".equals(exchange.getRequestURI().getPath())) {
+                json(exchange, 404, "{\"error\":\"Route not found\"}");
+            } else if ("OPTIONS".equals(exchange.getRequestMethod())) {
+                exchange.sendResponseHeaders(204, -1);
+            } else if ("GET".equals(exchange.getRequestMethod())) {
+                List<String> users = presence.getUsers().stream().map(user ->
+                        "{\"userId\":" + quote(user.userId()) + ",\"status\":" + quote(user.status().name())
+                                + ",\"lastSeen\":" + quote(user.lastSeen().toString()) + "}").toList();
+                json(exchange, 200, "[" + String.join(",", users) + "]");
+            } else {
+                exchange.getResponseHeaders().set("Allow", "GET, OPTIONS");
+                json(exchange, 405, "{\"error\":\"Method not allowed\"}");
+            }
+        } finally {
+            exchange.close();
+        }
     }
 
     private void handleFiles(HttpExchange exchange) throws IOException {
@@ -192,6 +245,10 @@ public final class GatewayServer implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        if (presenceServer != null) {
+            presenceServer.close();
+            presenceServer = null;
+        }
         if (webSocketServer != null) {
             webSocketServer.close();
             webSocketServer = null;
@@ -223,6 +280,7 @@ public final class GatewayServer implements AutoCloseable {
             stopped.countDown();
         }));
         System.out.println("FITNet Gateway listening on " + System.getProperty("gateway.bind", "127.0.0.1") + ":" + gateway.getPort());
+        System.out.println("UDP Presence listening on port " + gateway.getPresencePort());
         stopped.await();
     }
 
