@@ -13,6 +13,8 @@ import java.util.Objects;
 final class ClientConnectionTask implements Runnable {
     private static final String JOIN_PREFIX = "JOIN|";
     private static final String CHAT_PREFIX = "CHAT|";
+    private static final String QUIT_COMMAND = "QUIT";
+    static final int MAX_COMMAND_CHARACTERS = 8 * 1024;
 
     private final Socket socket;
     private final ClientRegistry registry;
@@ -42,11 +44,8 @@ final class ClientConnectionTask implements Runnable {
             }
             String command;
             while ((command = input.readLine()) != null) {
-                if (command.startsWith(CHAT_PREFIX)) {
-                    String content = command.substring(CHAT_PREFIX.length());
-                    if (!content.isBlank()) {
-                        broadcaster.broadcastChat(username, content);
-                    }
+                if (!processCommand(command)) {
+                    break;
                 }
             }
         } catch (IOException error) {
@@ -60,11 +59,24 @@ final class ClientConnectionTask implements Runnable {
     }
 
     private boolean register(String joinCommand) {
-        if (joinCommand == null || !joinCommand.startsWith(JOIN_PREFIX)) {
+        if (joinCommand == null) {
+            return false;
+        }
+        if (joinCommand.length() > MAX_COMMAND_CHARACTERS) {
+            sendMessage("ERROR|COMMAND_TOO_LARGE");
+            return false;
+        }
+        if (!joinCommand.startsWith(JOIN_PREFIX)) {
+            sendMessage("ERROR|JOIN_REQUIRED");
             return false;
         }
         String requestedUsername = joinCommand.substring(JOIN_PREFIX.length()).trim();
-        if (!isValidUsername(requestedUsername) || !registry.register(requestedUsername, this)) {
+        if (!isValidUsername(requestedUsername)) {
+            sendMessage("ERROR|INVALID_USERNAME");
+            return false;
+        }
+        if (!registry.register(requestedUsername, this)) {
+            sendMessage("ERROR|USERNAME_TAKEN");
             return false;
         }
         username = requestedUsername;
@@ -73,6 +85,24 @@ final class ClientConnectionTask implements Runnable {
 
     private static boolean isValidUsername(String username) {
         return username.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,31}");
+    }
+
+    private boolean processCommand(String command) {
+        if (command.length() > MAX_COMMAND_CHARACTERS) {
+            sendMessage("ERROR|COMMAND_TOO_LARGE");
+        } else if (QUIT_COMMAND.equals(command)) {
+            return false;
+        } else if (command.startsWith(CHAT_PREFIX)) {
+            String content = command.substring(CHAT_PREFIX.length());
+            if (content.isBlank()) {
+                sendMessage("ERROR|EMPTY_MESSAGE");
+            } else {
+                broadcaster.broadcastChat(username, content);
+            }
+        } else {
+            sendMessage("ERROR|UNKNOWN_COMMAND");
+        }
+        return true;
     }
 
     synchronized void sendMessage(String message) {

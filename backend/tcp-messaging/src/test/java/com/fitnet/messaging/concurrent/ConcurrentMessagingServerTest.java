@@ -103,6 +103,89 @@ class ConcurrentMessagingServerTest {
         }
     }
 
+    @Test
+    @Timeout(10)
+    void rejectsInvalidJoinAndDuplicateUsernameWithProtocolErrors() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 3);
+        Thread serverThread = startServerThread(server, "concurrent-join-errors-test");
+
+        try {
+            awaitRunning(server);
+            try (Socket alice = joinedClient(server, "alice");
+                 Socket duplicate = rawClient(server);
+                 Socket invalid = rawClient(server);
+                 BufferedReader duplicateInput = reader(duplicate);
+                 BufferedReader invalidInput = reader(invalid)) {
+                awaitRegisteredCount(server, 1);
+
+                writeLine(duplicate, "JOIN|alice");
+                assertEquals("ERROR|USERNAME_TAKEN", duplicateInput.readLine());
+
+                writeLine(invalid, "CHAT|joined too early");
+                assertEquals("ERROR|JOIN_REQUIRED", invalidInput.readLine());
+                assertEquals(1, server.getRegisteredClientCount());
+            }
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void reportsInvalidCommandsAndHandlesQuitWithoutAffectingOtherClients() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 2);
+        Thread serverThread = startServerThread(server, "concurrent-command-errors-test");
+
+        try {
+            awaitRunning(server);
+            try (Socket alice = joinedClient(server, "alice");
+                 Socket bob = joinedClient(server, "bob");
+                 BufferedReader aliceInput = reader(alice);
+                 BufferedReader bobInput = reader(bob)) {
+                awaitRegisteredCount(server, 2);
+
+                writeLine(alice, "CHAT|   ");
+                assertEquals("ERROR|EMPTY_MESSAGE", aliceInput.readLine());
+                writeLine(alice, "NOT_A_COMMAND");
+                assertEquals("ERROR|UNKNOWN_COMMAND", aliceInput.readLine());
+
+                writeLine(alice, "QUIT");
+                awaitRegisteredCount(server, 1);
+                assertEquals(Set.of("bob"), server.getRegisteredUsernames());
+
+                writeLine(bob, "CHAT|Still connected");
+                assertEquals("CHAT|bob|Still connected", bobInput.readLine());
+            }
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+    }
+
+    @Test
+    @Timeout(10)
+    void rejectsOversizedCommandAndContinuesServingClient() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 1);
+        Thread serverThread = startServerThread(server, "concurrent-command-limit-test");
+
+        try {
+            awaitRunning(server);
+            try (Socket alice = joinedClient(server, "alice");
+                 BufferedReader input = reader(alice)) {
+                awaitRegisteredCount(server, 1);
+                writeLine(alice, "X".repeat(ClientConnectionTask.MAX_COMMAND_CHARACTERS + 1));
+                assertEquals("ERROR|COMMAND_TOO_LARGE", input.readLine());
+
+                writeLine(alice, "CHAT|After error");
+                assertEquals("CHAT|alice|After error", input.readLine());
+            }
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+    }
+
     private static void startUnchecked(ConcurrentMessagingServer server) {
         try {
             server.start();
@@ -111,6 +194,10 @@ class ConcurrentMessagingServerTest {
                 throw new IllegalStateException(error);
             }
         }
+    }
+
+    private static Thread startServerThread(ConcurrentMessagingServer server, String name) {
+        return Thread.ofPlatform().name(name).start(() -> startUnchecked(server));
     }
 
     private static void awaitRunning(ConcurrentMessagingServer server) throws InterruptedException {
@@ -133,9 +220,14 @@ class ConcurrentMessagingServerTest {
 
     private static Socket joinedClient(ConcurrentMessagingServer server, String username)
             throws Exception {
+        Socket socket = rawClient(server);
+        writeLine(socket, "JOIN|" + username);
+        return socket;
+    }
+
+    private static Socket rawClient(ConcurrentMessagingServer server) throws Exception {
         Socket socket = new Socket("127.0.0.1", server.getPort());
         socket.setSoTimeout(3000);
-        writeLine(socket, "JOIN|" + username);
         return socket;
     }
 
