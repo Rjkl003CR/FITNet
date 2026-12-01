@@ -1,0 +1,76 @@
+package com.fitnet.messaging.concurrent;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import java.net.Socket;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ConcurrentMessagingServerTest {
+    @Test
+    @Timeout(10)
+    void acceptsMultipleClientsThroughExecutorWorkers() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 5);
+        Thread serverThread = Thread.ofPlatform()
+                .name("concurrent-server-test")
+                .start(() -> startUnchecked(server));
+
+        try {
+            awaitRunning(server);
+            try (Socket first = new Socket("127.0.0.1", server.getPort());
+                 Socket second = new Socket("127.0.0.1", server.getPort());
+                 Socket third = new Socket("127.0.0.1", server.getPort())) {
+                awaitClientCount(server, 3);
+                assertEquals(3, server.getConnectedClientCount());
+            }
+            awaitClientCount(server, 0);
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+
+        assertFalse(serverThread.isAlive());
+        assertFalse(server.isRunning());
+    }
+
+    @Test
+    void validatesConfiguration() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConcurrentMessagingServer(-1, 1));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ConcurrentMessagingServer(6001, 0));
+    }
+
+    private static void startUnchecked(ConcurrentMessagingServer server) {
+        try {
+            server.start();
+        } catch (Exception error) {
+            if (server.isRunning()) {
+                throw new IllegalStateException(error);
+            }
+        }
+    }
+
+    private static void awaitRunning(ConcurrentMessagingServer server) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (!server.isRunning() && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertTrue(server.isRunning());
+        assertTrue(server.getPort() > 0);
+    }
+
+    private static void awaitClientCount(ConcurrentMessagingServer server, int expected)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (server.getConnectedClientCount() != expected && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(expected, server.getConnectedClientCount());
+    }
+}
