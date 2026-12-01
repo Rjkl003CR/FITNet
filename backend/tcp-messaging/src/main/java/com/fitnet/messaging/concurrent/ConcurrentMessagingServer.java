@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -19,7 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>The accept loop only accepts sockets. Every connected client is delegated
  * to a fixed-size {@link ExecutorService}, keeping slow clients from blocking
- * new connections. Message routing is added in a later implementation phase.</p>
+ * new connections. Registered clients can exchange line-delimited chat
+ * messages through thread-safe per-client writers.</p>
  */
 public final class ConcurrentMessagingServer implements AutoCloseable {
     public static final int DEFAULT_PORT = 6001;
@@ -31,6 +33,7 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
     private final ClientRegistry clientRegistry = new ClientRegistry();
     private final MessageBroadcaster broadcaster = new MessageBroadcaster(clientRegistry);
     private final Object lifecycleLock = new Object();
+    private final AtomicBoolean closed = new AtomicBoolean();
 
     private volatile boolean running;
     private volatile int boundPort;
@@ -55,6 +58,9 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
     /** Starts the blocking accept loop. Call this method from a server thread. */
     public void start() throws IOException {
         synchronized (lifecycleLock) {
+            if (closed.get()) {
+                throw new IllegalStateException("Concurrent messaging server is closed.");
+            }
             if (running || serverSocket != null) {
                 throw new IllegalStateException("Concurrent messaging server is already running.");
             }
@@ -112,6 +118,9 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
                 } catch (RuntimeException error) {
                     connectedSockets.remove(client);
                     closeQuietly(client);
+                    if (!running || clientExecutor.isShutdown()) {
+                        return;
+                    }
                     throw error;
                 }
             } catch (SocketException error) {
@@ -125,9 +134,20 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
 
     @Override
     public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
         running = false;
-        closeQuietly(serverSocket);
-        serverSocket = null;
+        ServerSocket socketToClose;
+        synchronized (lifecycleLock) {
+            socketToClose = serverSocket;
+            serverSocket = null;
+        }
+        closeQuietly(socketToClose);
+
+        for (ClientConnectionTask client : clientRegistry.clients()) {
+            client.sendMessage("SERVER|SHUTDOWN");
+        }
         for (Socket socket : connectedSockets) {
             closeQuietly(socket);
         }
@@ -141,6 +161,10 @@ public final class ConcurrentMessagingServer implements AutoCloseable {
             clientExecutor.shutdownNow();
             Thread.currentThread().interrupt();
         }
+    }
+
+    public boolean isTerminated() {
+        return clientExecutor.isTerminated();
     }
 
     private static void closeQuietly(AutoCloseable closeable) {

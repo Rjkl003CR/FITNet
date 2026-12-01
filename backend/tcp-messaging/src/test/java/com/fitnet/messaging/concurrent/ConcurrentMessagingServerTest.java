@@ -186,6 +186,46 @@ class ConcurrentMessagingServerTest {
         }
     }
 
+    @Test
+    @Timeout(10)
+    void gracefullyNotifiesClientsAndTerminatesWorkers() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 3);
+        Thread serverThread = startServerThread(server, "concurrent-shutdown-test");
+
+        awaitRunning(server);
+        try (Socket alice = joinedClient(server, "alice");
+             Socket bob = joinedClient(server, "bob");
+             Socket waitingToJoin = rawClient(server);
+             BufferedReader aliceInput = reader(alice);
+             BufferedReader bobInput = reader(bob)) {
+            awaitRegisteredCount(server, 2);
+            awaitClientCount(server, 3);
+
+            server.close();
+
+            assertEquals("SERVER|SHUTDOWN", aliceInput.readLine());
+            assertEquals("SERVER|SHUTDOWN", bobInput.readLine());
+        }
+
+        serverThread.join(3000);
+        assertFalse(serverThread.isAlive());
+        assertFalse(server.isRunning());
+        assertTrue(server.isTerminated());
+        assertEquals(0, server.getConnectedClientCount());
+        assertEquals(0, server.getRegisteredClientCount());
+    }
+
+    @Test
+    void closeIsIdempotentAndClosedServerCannotRestart() {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 1);
+
+        server.close();
+        server.close();
+
+        assertTrue(server.isTerminated());
+        assertThrows(IllegalStateException.class, server::start);
+    }
+
     private static void startUnchecked(ConcurrentMessagingServer server) {
         try {
             server.start();

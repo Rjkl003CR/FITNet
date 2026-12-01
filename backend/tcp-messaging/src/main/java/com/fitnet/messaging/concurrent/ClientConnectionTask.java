@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 /** Reads one client independently on an executor-managed worker thread. */
-final class ClientConnectionTask implements Runnable {
+final class ClientConnectionTask implements Runnable, AutoCloseable {
     private static final String JOIN_PREFIX = "JOIN|";
     private static final String CHAT_PREFIX = "CHAT|";
     private static final String QUIT_COMMAND = "QUIT";
@@ -119,6 +119,15 @@ final class ClientConnectionTask implements Runnable {
             } catch (IOException ignored) {
                 // The connection is already unavailable.
             }
+        }
+    }
+
+    @Override
+    public void close() {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // The connection is already closed.
         }
     }
 }
