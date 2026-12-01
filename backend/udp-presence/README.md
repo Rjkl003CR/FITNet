@@ -113,38 +113,28 @@ They cover reception, multiple users, timestamp refresh, periodic heartbeats,
 expiry, reconnection, malformed/oversized packets, concurrent clients and registry
 access, lifecycle validation and shutdown/port reuse.
 
-## Gateway and frontend integration contract (proposed, not implemented)
+## Gateway and frontend integration
 
-At implementation time `gateway` and `shared` contain Maven skeletons without
-Java interfaces or a REST framework. No unrelated modules have been changed.
-`com.fitnet.presence.PresenceProvider` is the minimal integration interface:
+`com.fitnet.presence.PresenceProvider` is the read-only integration interface:
 
 ```java
 List<UserPresence> getUsers();
 Optional<UserPresence> getUser(String userId);
 ```
 
-The future Gateway should depend on `com.fitnet:udp-presence:1.0.0-SNAPSHOT`,
-own one `PresenceServer` instance, start it at Gateway startup, inject
-`server.presence()` into its handlers, and close the server at shutdown.
-An independently launched server does not share its registry with another JVM;
-separate deployment would require an explicitly designed service boundary.
+The Gateway starts one `PresenceServer`, reads its live registry through
+`server.presence()`, and closes the UDP server during shutdown or failed startup.
+Stop the standalone server before running the Gateway on UDP port 5002.
+See the [project README](../../README.md) for the integrated demo commands.
 
-Proposed REST routes, served by that future Gateway:
-
-| Route | Success | Missing user |
-| --- | --- | --- |
-| `GET /api/presence/users` | 200, JSON array (empty `[]` before any heartbeat) | n/a |
-| `GET /api/presence/users/{userId}` | 200, one JSON object | 404 |
+`GET /api/presence/users` returns HTTP 200 with an uncached JSON array, initially
+`[]`.
 
 ```json
 [{"userId":"student01","status":"ONLINE","lastSeen":"2026-11-14T10:00:00Z"}]
 ```
 
-Serialize lastSeen as ISO-8601 UTC and status as ONLINE/OFFLINE; offline records
-remain in the list. The frontend can poll the Gateway and display these fields.
-Authentication, authorization, CORS, frontend polling and mapping authenticated
-sessions to heartbeat clients remain Gateway/frontend integration work. UDP IDs
-are currently self-reported and unauthenticated; this academic protocol does not
-prevent spoofing or replay. Any valid packet refreshes presence at receipt time.
-No HTTP or WebSocket transport substitutes for UDP heartbeats.
+The frontend polls the Gateway and displays status and lastSeen. Offline records
+remain in the list with their last heartbeat time in ISO-8601 UTC. UDP IDs are
+self-reported and unauthenticated. Each valid heartbeat refreshes presence at
+receipt time.
