@@ -31,4 +31,8 @@ public final class ClientRegistry {
     public Set<String> usernames() {
         return Set.copyOf(clients.keySet());
     }
+
+    Set<ClientConnectionTask> clients() {
+        return Set.copyOf(clients.values());
+    }
 }

@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.net.Socket;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -71,6 +73,36 @@ class ConcurrentMessagingServerTest {
         }
     }
 
+    @Test
+    @Timeout(10)
+    void broadcastsChatFromOneWorkerToAllRegisteredClients() throws Exception {
+        ConcurrentMessagingServer server = new ConcurrentMessagingServer(0, 3);
+        Thread serverThread = Thread.ofPlatform()
+                .name("concurrent-broadcast-test")
+                .start(() -> startUnchecked(server));
+
+        try {
+            awaitRunning(server);
+            try (Socket alice = joinedClient(server, "alice");
+                 Socket bob = joinedClient(server, "bob");
+                 Socket charlie = joinedClient(server, "charlie");
+                 BufferedReader aliceInput = reader(alice);
+                 BufferedReader bobInput = reader(bob);
+                 BufferedReader charlieInput = reader(charlie)) {
+                awaitRegisteredCount(server, 3);
+                writeLine(alice, "CHAT|Hello everyone");
+
+                String expected = "CHAT|alice|Hello everyone";
+                assertEquals(expected, aliceInput.readLine());
+                assertEquals(expected, bobInput.readLine());
+                assertEquals(expected, charlieInput.readLine());
+            }
+        } finally {
+            server.close();
+            serverThread.join(3000);
+        }
+    }
+
     private static void startUnchecked(ConcurrentMessagingServer server) {
         try {
             server.start();
@@ -102,10 +134,19 @@ class ConcurrentMessagingServerTest {
     private static Socket joinedClient(ConcurrentMessagingServer server, String username)
             throws Exception {
         Socket socket = new Socket("127.0.0.1", server.getPort());
-        socket.getOutputStream().write(("JOIN|" + username + "\n")
-                .getBytes(StandardCharsets.UTF_8));
-        socket.getOutputStream().flush();
+        socket.setSoTimeout(3000);
+        writeLine(socket, "JOIN|" + username);
         return socket;
+    }
+
+    private static void writeLine(Socket socket, String line) throws Exception {
+        socket.getOutputStream().write((line + "\n").getBytes(StandardCharsets.UTF_8));
+        socket.getOutputStream().flush();
+    }
+
+    private static BufferedReader reader(Socket socket) throws Exception {
+        return new BufferedReader(new InputStreamReader(
+                socket.getInputStream(), StandardCharsets.UTF_8));
     }
 
     private static void awaitRegisteredCount(ConcurrentMessagingServer server, int expected)

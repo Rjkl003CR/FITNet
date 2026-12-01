@@ -18,6 +18,7 @@ class ClientRegistryTest {
     @Test
     void allowsOnlyOneConcurrentRegistrationForUsername() throws Exception {
         ClientRegistry registry = new ClientRegistry();
+        MessageBroadcaster broadcaster = new MessageBroadcaster(registry);
         int attempts = 20;
         CountDownLatch ready = new CountDownLatch(attempts);
         CountDownLatch start = new CountDownLatch(1);
@@ -26,7 +27,7 @@ class ClientRegistryTest {
         try (ExecutorService executor = Executors.newFixedThreadPool(attempts)) {
             for (int index = 0; index < attempts; index++) {
                 ClientConnectionTask candidate = new ClientConnectionTask(
-                        new Socket(), registry, () -> { });
+                        new Socket(), registry, broadcaster, () -> { });
                 executor.submit(() -> {
                     ready.countDown();
                     start.await();
@@ -52,10 +53,11 @@ class ClientRegistryTest {
     @Test
     void unregisterDoesNotRemoveAReplacementClient() {
         ClientRegistry registry = new ClientRegistry();
+        MessageBroadcaster broadcaster = new MessageBroadcaster(registry);
         ClientConnectionTask original = new ClientConnectionTask(
-                new Socket(), registry, () -> { });
+                new Socket(), registry, broadcaster, () -> { });
         ClientConnectionTask replacement = new ClientConnectionTask(
-                new Socket(), registry, () -> { });
+                new Socket(), registry, broadcaster, () -> { });
 
         assertTrue(registry.register("student", original));
         assertFalse(registry.register("student", replacement));

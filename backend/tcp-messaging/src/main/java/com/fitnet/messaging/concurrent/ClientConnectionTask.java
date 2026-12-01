@@ -1,8 +1,10 @@
 package com.fitnet.messaging.concurrent;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
@@ -10,15 +12,20 @@ import java.util.Objects;
 /** Reads one client independently on an executor-managed worker thread. */
 final class ClientConnectionTask implements Runnable {
     private static final String JOIN_PREFIX = "JOIN|";
+    private static final String CHAT_PREFIX = "CHAT|";
 
     private final Socket socket;
     private final ClientRegistry registry;
+    private final MessageBroadcaster broadcaster;
     private final Runnable onDisconnect;
     private String username;
+    private BufferedWriter output;
 
-    ClientConnectionTask(Socket socket, ClientRegistry registry, Runnable onDisconnect) {
+    ClientConnectionTask(Socket socket, ClientRegistry registry,
+                         MessageBroadcaster broadcaster, Runnable onDisconnect) {
         this.socket = Objects.requireNonNull(socket, "socket");
         this.registry = Objects.requireNonNull(registry, "registry");
+        this.broadcaster = Objects.requireNonNull(broadcaster, "broadcaster");
         this.onDisconnect = Objects.requireNonNull(onDisconnect, "onDisconnect");
     }
 
@@ -26,14 +33,21 @@ final class ClientConnectionTask implements Runnable {
     public void run() {
         try (socket;
              BufferedReader input = new BufferedReader(new InputStreamReader(
-                     socket.getInputStream(), StandardCharsets.UTF_8))) {
+                     socket.getInputStream(), StandardCharsets.UTF_8));
+             BufferedWriter clientOutput = new BufferedWriter(new OutputStreamWriter(
+                     socket.getOutputStream(), StandardCharsets.UTF_8))) {
+            output = clientOutput;
             if (!register(input.readLine())) {
                 return;
             }
-            // Protocol parsing and broadcasting are deliberately introduced in
-            // later phases. For now, each worker independently consumes lines.
-            while (input.readLine() != null) {
-                // Keep serving this client until it disconnects.
+            String command;
+            while ((command = input.readLine()) != null) {
+                if (command.startsWith(CHAT_PREFIX)) {
+                    String content = command.substring(CHAT_PREFIX.length());
+                    if (!content.isBlank()) {
+                        broadcaster.broadcastChat(username, content);
+                    }
+                }
             }
         } catch (IOException error) {
             if (!socket.isClosed()) {
@@ -59,5 +73,22 @@ final class ClientConnectionTask implements Runnable {
 
     private static boolean isValidUsername(String username) {
         return username.matches("[A-Za-z0-9][A-Za-z0-9_.-]{0,31}");
+    }
+
+    synchronized void sendMessage(String message) {
+        if (output == null || socket.isClosed()) {
+            return;
+        }
+        try {
+            output.write(message);
+            output.newLine();
+            output.flush();
+        } catch (IOException error) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+                // The connection is already unavailable.
+            }
+        }
     }
 }
