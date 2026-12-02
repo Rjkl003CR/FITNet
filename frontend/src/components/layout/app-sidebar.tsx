@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Gauge, MessageSquare, Radio, Server, Settings, Shield, Wifi } from "lucide-react";
+import { ChevronDown, FolderSync, Gauge, MessageSquare, Radio, Server, Settings, Shield, Wifi } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -11,6 +11,7 @@ const navigation = [
   { label: "UDP Presence", icon: Wifi, href: "/presence" },
   { label: "Multicast Announcements", icon: Radio, href: "/modules/multicast" },
   { label: "Secure File Transfer", icon: Shield, href: "/modules/tls-transfer" },
+  { label: "NIO File Sharing", icon: FolderSync, href: "/modules/nio-files" },
   { label: "Remote Resources", icon: Server, href: "/modules/remote-resources" },
 ];
 

@@ -18,6 +18,7 @@ FITNet provides five main networking features:
 | Multicast Announcements | Send announcements to multiple users | IP Multicast |
 | Secure File Transfer | Encrypted file transfers | SSL/TLS Sockets |
 | Remote Resources | Access shared resources remotely | Java RMI and URL Connections |
+| NIO File Sharing | Share files concurrently without blocking | Java NIO (`Selector`, `SocketChannel`, `ByteBuffer`) |
 
 ### Project Objectives
 
@@ -153,6 +154,7 @@ FITNet/
 │   ├── udp-presence/
 │   ├── multicast-announcements/
 │   ├── secure-transfer/
+│   ├── nio-file-sharing/
 │   └── remote-resources/
 │
 ├── database/
@@ -168,6 +170,7 @@ FITNet/
 - **udp-presence:** Online user discovery and heartbeat monitoring.
 - **multicast-announcements:** Multicast announcement communication.
 - **secure-transfer:** TLS-based file transfer.
+- **nio-file-sharing:** Non-blocking Java NIO file sharing (one `Selector` thread for all transfers).
 - **remote-resources:** Java RMI and URL-based resource access.
 
 
@@ -332,6 +335,7 @@ Proposed local development ports:
 | UDP Presence | UDP | 5002 |
 | Multicast Announcements | UDP Multicast | 239.10.10.10:5003 |
 | Secure File Transfer | TLS over TCP | 5004 |
+| NIO File Sharing | TCP (Java NIO) | 5005 |
 | RMI Registry | TCP | 1099 |
 | RMI Remote Service | TCP | 1100 |
 
@@ -382,6 +386,18 @@ mvn clean install
 
 Run the Gateway and required networking modules according to their implementation and configuration.
 
+### Run the NIO File Sharing demo
+
+The Gateway embeds the Java NIO file server on TCP port 5005. Start the Gateway
+as shown below and open `http://localhost:3000/modules/nio-files`. To run a
+standalone concurrency demo (8 clients, 16 MB each, served by one selector thread):
+
+```powershell
+java -cp backend/nio-file-sharing/target/classes com.fitnet.niofiles.NioFileSharingDemo 8 16
+```
+
+See [backend/nio-file-sharing/README.md](backend/nio-file-sharing/README.md) for the protocol, CLI client and demo script.
+
 ### Run the live UDP Presence dashboard
 
 Use four PowerShell terminals from the repository root. Stop any standalone
@@ -391,7 +407,7 @@ In the Gateway terminal, build the reactor and start the Gateway:
 
 ```powershell
 mvn -f backend/pom.xml test
-java '-Dpresence.port=5002' '-Dgateway.frontend.origin=http://localhost:3000' -cp 'backend/gateway/target/classes;backend/tcp-messaging/target/classes;backend/shared/target/classes;backend/secure-transfer/target/classes;backend/udp-presence/target/classes' com.fitnet.gateway.GatewayServer
+java '-Dpresence.port=5002' '-Dgateway.frontend.origin=http://localhost:3000' -cp 'backend/gateway/target/classes;backend/tcp-messaging/target/classes;backend/shared/target/classes;backend/secure-transfer/target/classes;backend/udp-presence/target/classes;backend/nio-file-sharing/target/classes' com.fitnet.gateway.GatewayServer
 ```
 
 The Gateway owns the UDP server and exposes its registry at

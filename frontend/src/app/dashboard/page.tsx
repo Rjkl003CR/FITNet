@@ -1,6 +1,6 @@
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { TopNavbar } from "@/components/layout/top-navbar";
-import { Activity, MessageSquare, Radio, Server, Shield, UserRound, Wifi } from "lucide-react";
+import { Activity, FolderSync, MessageSquare, Radio, Server, Shield, UserRound, Wifi } from "lucide-react";
 import Link from "next/link";
 
 const modules = [
@@ -8,6 +8,7 @@ const modules = [
   { name: "UDP Presence", href: "/presence", description: "Heartbeat-based online status", icon: Wifi, status: "Gateway-backed" },
   { name: "Multicast Announcements", href: "/modules/multicast", description: "UDP multicast concept and implementation status", icon: Radio, status: "Module page" },
   { name: "TLS Secure Transfer", href: "/modules/tls-transfer", description: "Secure file-transfer interface", icon: Shield, status: "Backend status checked" },
+  { name: "NIO File Sharing", href: "/modules/nio-files", description: "Non-blocking Selector-based file sharing", icon: FolderSync, status: "Gateway-backed" },
   { name: "Remote Resources", href: "/modules/remote-resources", description: "Java RMI and URL connection concepts", icon: Server, status: "Module page" },
 ] as const;
 

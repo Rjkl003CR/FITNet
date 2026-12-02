@@ -18,6 +18,7 @@
         <module>udp-presence</module>
         <module>multicast-announcements</module>
         <module>secure-transfer</module>
+        <module>nio-file-sharing</module>
         <module>remote-resources</module>
     </modules>
 

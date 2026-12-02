@@ -2,6 +2,12 @@ package com.fitnet.gateway;
 
 import com.fitnet.messaging.TcpMessagingClient;
 import com.fitnet.messaging.TcpMessagingServer;
+import com.fitnet.niofiles.FileInfo;
+import com.fitnet.niofiles.FileProtocol;
+import com.fitnet.niofiles.NioFileClient;
+import com.fitnet.niofiles.NioFileException;
+import com.fitnet.niofiles.NioFileServer;
+import com.fitnet.niofiles.TransferStats;
 import com.fitnet.presence.PresenceProvider;
 import com.fitnet.presence.PresenceServer;
 import com.fitnet.transfer.FileMetadata;
@@ -14,6 +20,7 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.Socket;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -43,6 +50,9 @@ public final class GatewayServer implements AutoCloseable {
     private HttpServer server;
     private WebSocketServer webSocketServer;
     private ExecutorService executor;
+    private NioFileServer nioFileServer;
+    private NioFileClient nioFileClient;
+    private Path nioTempStorage;
 
     public GatewayServer(int port, String frontendOrigin, SecureTransferClient transferClient) {
         this(port, frontendOrigin, transferClient,
@@ -71,6 +81,8 @@ public final class GatewayServer implements AutoCloseable {
                     System.getProperty("gateway.bind", "127.0.0.1"), port), 32);
             server.createContext("/api/files", this::handleFiles);
             server.createContext("/api/presence/users", exchange -> handlePresence(exchange, presence));
+            startNioFiles();
+            server.createContext("/api/nio-files", this::handleNioFiles);
             executor = Executors.newFixedThreadPool(8, task -> {
                 Thread thread = new Thread(task, "fitnet-gateway-http");
                 thread.setDaemon(true);
@@ -100,6 +112,43 @@ public final class GatewayServer implements AutoCloseable {
     synchronized int getPresencePort() {
         if (presenceServer == null) throw new IllegalStateException("Gateway has not started");
         return presenceServer.getPort();
+    }
+
+    synchronized int getNioFilePort() {
+        if (nioFileClient == null) throw new IllegalStateException("Gateway has not started");
+        return nioFilePort;
+    }
+
+    private int nioFilePort;
+
+    /**
+     * Starts the embedded Java NIO file server (Member 05) unless
+     * {@code -Dnio.files.embedded=false}. If its port is taken, the Gateway
+     * assumes a standalone {@code NioFileServer} is running there and uses it.
+     */
+    private void startNioFiles() throws IOException {
+        String host = System.getProperty("nio.files.host", "127.0.0.1");
+        int nioPort = port == 0 ? 0 : Integer.getInteger("nio.files.port", FileProtocol.DEFAULT_PORT);
+        if (!"false".equalsIgnoreCase(System.getProperty("nio.files.embedded", "true"))) {
+            Path storage;
+            if (port == 0) {
+                nioTempStorage = Files.createTempDirectory("fitnet-gateway-nio-");
+                storage = nioTempStorage;
+            } else {
+                storage = NioFileServer.defaultStorage();
+            }
+            NioFileServer embedded = new NioFileServer(host, nioPort, storage, MAX_UPLOAD_BYTES,
+                    NioFileServer.DEFAULT_IDLE_TIMEOUT);
+            try {
+                embedded.start();
+                nioFileServer = embedded;
+                nioPort = embedded.getPort();
+            } catch (BindException e) {
+                System.err.println("NIO file port " + nioPort + " is in use; using the server already running there");
+            }
+        }
+        nioFilePort = nioPort;
+        nioFileClient = new NioFileClient(host, nioPort);
     }
 
     synchronized int getWebSocketPort() {
@@ -200,6 +249,101 @@ public final class GatewayServer implements AutoCloseable {
         }
     }
 
+    private void handleNioFiles(HttpExchange exchange) throws IOException {
+        addCorsHeaders(exchange);
+        exchange.getResponseHeaders().set("Cache-Control", "no-store");
+        if ("OPTIONS".equals(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+            return;
+        }
+        try {
+            String path = exchange.getRequestURI().getPath();
+            String method = exchange.getRequestMethod();
+            if ("GET".equals(method) && "/api/nio-files".equals(path)) {
+                List<String> files = nioFileClient.list().stream().map(GatewayServer::nioFileJson).toList();
+                json(exchange, 200, "[" + String.join(",", files) + "]");
+            } else if ("POST".equals(method) && "/api/nio-files".equals(path)) {
+                nioUpload(exchange);
+            } else if ("GET".equals(method) && "/api/nio-files/stats".equals(path)) {
+                json(exchange, 200, nioStatsJson(nioFileClient.stats()));
+            } else if ("GET".equals(method) && path.startsWith("/api/nio-files/download/")) {
+                nioDownload(exchange, URLDecoder.decode(
+                        path.substring("/api/nio-files/download/".length()), StandardCharsets.UTF_8));
+            } else {
+                json(exchange, 404, "{\"error\":\"Route not found\"}");
+            }
+        } catch (PayloadTooLargeException e) {
+            json(exchange, 413, "{\"error\":\"File exceeds the 500 MB upload limit\"}");
+        } catch (NioFileException e) {
+            int status = switch (e.code()) {
+                case BAD_REQUEST -> 400;
+                case NOT_FOUND -> 404;
+                case TOO_LARGE -> 413;
+                case BUSY -> 409;
+                case INTERNAL -> 502;
+            };
+            json(exchange, status, "{\"error\":" + quote(e.getMessage()) + "}");
+        } catch (IllegalArgumentException e) {
+            json(exchange, 400, "{\"error\":" + quote(e.getMessage()) + "}");
+        } catch (IOException e) {
+            json(exchange, 502, "{\"error\":\"NIO file service is unavailable\"}");
+        } finally {
+            exchange.close();
+        }
+    }
+
+    private void nioUpload(HttpExchange exchange) throws IOException {
+        String fileName = exchange.getRequestHeaders().getFirst("X-Filename");
+        if (fileName == null || fileName.isBlank()) throw new IllegalArgumentException("X-Filename header is required");
+        validateUploadFileName(fileName);
+        Path temporary = Files.createTempFile("fitnet-gateway-nio-upload-", ".part");
+        try {
+            try (InputStream body = new SizeLimitedInputStream(exchange.getRequestBody(), MAX_UPLOAD_BYTES)) {
+                Files.copy(body, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            json(exchange, 201, nioFileJson(nioFileClient.upload(temporary, fileName)));
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private void nioDownload(HttpExchange exchange, String fileName) throws IOException {
+        validateUploadFileName(fileName);
+        Path temporary = Files.createTempFile("fitnet-gateway-nio-download-", ".bin");
+        try {
+            FileInfo info = nioFileClient.download(fileName, temporary);
+            exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
+            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename*=UTF-8''" +
+                    java.net.URLEncoder.encode(info.fileName(), StandardCharsets.UTF_8).replace("+", "%20"));
+            exchange.getResponseHeaders().set("X-File-SHA256", info.sha256());
+            exchange.sendResponseHeaders(200, info.size() == 0 ? -1 : info.size());
+            try (InputStream content = Files.newInputStream(temporary)) { content.transferTo(exchange.getResponseBody()); }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static String nioFileJson(FileInfo file) {
+        return "{\"fileName\":" + quote(file.fileName()) + ",\"size\":" + file.size() +
+                ",\"sha256\":" + quote(file.sha256()) + "}";
+    }
+
+    private static String nioStatsJson(TransferStats.Snapshot s) {
+        // The stats request itself is one open connection; leave it out of what the UI shows.
+        return "{\"activeConnections\":" + Math.max(0, s.activeConnections() - 1)
+                + ",\"activeUploads\":" + s.activeUploads()
+                + ",\"activeDownloads\":" + s.activeDownloads()
+                + ",\"peakConcurrentTransfers\":" + s.peakConcurrentTransfers()
+                + ",\"totalConnections\":" + s.totalConnections()
+                + ",\"completedUploads\":" + s.completedUploads()
+                + ",\"completedDownloads\":" + s.completedDownloads()
+                + ",\"failedTransfers\":" + s.failedTransfers()
+                + ",\"bytesReceived\":" + s.bytesReceived()
+                + ",\"bytesSent\":" + s.bytesSent()
+                + ",\"selectorThread\":" + quote(s.selectorThread()) + "}";
+    }
+
     private void addCorsHeaders(HttpExchange exchange) {
         String origin = exchange.getRequestHeaders().getFirst("Origin");
         if (frontendOrigin.equals(origin)) {
@@ -251,6 +395,19 @@ public final class GatewayServer implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        if (nioFileServer != null) {
+            nioFileServer.close();
+            nioFileServer = null;
+        }
+        nioFileClient = null;
+        if (nioTempStorage != null) {
+            try (var paths = Files.walk(nioTempStorage)) {
+                paths.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            } catch (IOException ignored) {
+                // best effort cleanup of the test-only storage directory
+            }
+            nioTempStorage = null;
+        }
         if (presenceServer != null) {
             presenceServer.close();
             presenceServer = null;
@@ -287,6 +444,7 @@ public final class GatewayServer implements AutoCloseable {
         }));
         System.out.println("FITNet Gateway listening on " + System.getProperty("gateway.bind", "127.0.0.1") + ":" + gateway.getPort());
         System.out.println("UDP Presence listening on port " + gateway.getPresencePort());
+        System.out.println("NIO file sharing on port " + gateway.getNioFilePort());
         stopped.await();
     }
 
