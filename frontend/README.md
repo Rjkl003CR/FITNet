@@ -24,12 +24,13 @@ Available routes:
 Copy `.env.example` to `.env.local` and update the values for your Gateway:
 
 ```env
-NEXT_PUBLIC_GATEWAY_WS_URL=ws://localhost:8080/ws/chat
+NEXT_PUBLIC_GATEWAY_WS_URL=ws://localhost:8081/ws/chat
 NEXT_PUBLIC_PRESENCE_API_BASE_URL=http://localhost:8080
 ```
 
 `NEXT_PUBLIC_GATEWAY_WS_URL` is used by the browser WebSocket client. The
-frontend never opens a Java TCP socket directly; the Java Gateway owns the
+Gateway HTTP API defaults to port 8080 and the WebSocket bridge to port 8081.
+The frontend never opens a Java TCP socket directly; the Java Gateway owns the
 WebSocket-to-TCP bridge.
 
 `NEXT_PUBLIC_PRESENCE_API_BASE_URL` is used for:
@@ -47,6 +48,8 @@ The messaging screen connects to the Gateway when
 `NEXT_PUBLIC_GATEWAY_WS_URL` is configured. It:
 
 - Displays connection state and reconnects after unexpected disconnects.
+- Registers the current user with the broker and rejoins selected groups after reconnecting.
+- Lets users join a group by its ID from the new-conversation form.
 - Validates incoming message payloads before rendering them.
 - Builds conversations from messages received from the Gateway.
 - Sends private and group messages using the shared message shape.

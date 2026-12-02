@@ -11,7 +11,7 @@ export interface ChatAttachment {
 
 export interface ChatMessage {
   messageId: string;
-  type: "PRIVATE_MESSAGE" | "GROUP_MESSAGE" | "SYSTEM";
+  type: "PRIVATE_MESSAGE" | "GROUP_MESSAGE" | "PUBLIC_MESSAGE";
   senderId: string;
   senderName: string;
   receiverId: string | null;

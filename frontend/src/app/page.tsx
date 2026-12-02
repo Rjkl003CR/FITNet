@@ -16,7 +16,8 @@ import type { Conversation } from "@/types/chat";
 export default function Home() {
   const [activeId, setActiveId] = useState<string | null>("chamathka-ranathunga");
   const [showInfo, setShowInfo] = useState(false);
-  const { messages, status, sendMessage, disconnect, reconnect } = useChat();
+  const [joinedGroupIds, setJoinedGroupIds] = useState<string[]>([]);
+  const { messages, status, sendMessage, disconnect, reconnect, joinGroup } = useChat();
   const conversations = useMemo<Conversation[]>(() => {
     const result = new Map<string, Conversation>([
       ["chamathka-ranathunga", { id: "chamathka-ranathunga", name: "Chamathka Ranathunga", type: "direct", preview: "Are you joining the group study session?", timestamp: "21/11", unreadCount: 0, status: "online", initials: "CR", color: "bg-blue-100 text-blue-800", members: [{ id: "chamathka-ranathunga", name: "Chamathka Ranathunga", role: "University of Moratuwa", status: "online", initials: "CR", color: "bg-blue-100 text-blue-800" }] }],
@@ -30,8 +31,12 @@ export default function Home() {
       const initials = name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
       result.set(id, { id, name, type: message.groupId ? "group" : "direct", preview: message.content, timestamp: new Date(message.timestamp).toLocaleDateString([], { month: "short", day: "numeric" }), unreadCount: 0, status: "online", initials, color: "bg-violet-100 text-violet-700", members: [{ id: message.senderId, name: message.senderName, role: "Participant", status: "online", initials, color: "bg-violet-100 text-violet-700" }] });
     }
+    for (const groupId of joinedGroupIds) {
+      if (result.has(groupId)) continue;
+      result.set(groupId, { id: groupId, name: groupId, type: "group", preview: "Joined group", timestamp: "", unreadCount: 0, initials: groupId.slice(0, 2).toUpperCase(), color: "bg-violet-100 text-violet-700", members: [] });
+    }
     return [...result.values()];
-  }, [messages]);
+  }, [joinedGroupIds, messages]);
   const activeConversation = conversations.find((item) => item.id === activeId) ?? null;
   const activeMessages = useMemo(() => {
     const filtered = activeConversation ? messages.filter((message) => message.groupId === activeConversation.id || (activeConversation.type === "direct" && (message.senderId === activeConversation.id || message.receiverId === activeConversation.id))) : [];
@@ -40,6 +45,17 @@ export default function Home() {
   const startConversation = (recipientId: string) => {
     setActiveId(recipientId);
     setShowInfo(true);
+  };
+  const startGroupConversation = (groupId: string) => {
+    setJoinedGroupIds((current) => current.includes(groupId) ? current : [...current, groupId]);
+    joinGroup(groupId);
+    setActiveId(groupId);
+    setShowInfo(false);
+  };
+  const selectConversation = (id: string) => {
+    setActiveId(id);
+    const conversation = conversations.find((item) => item.id === id);
+    if (conversation?.type === "group") joinGroup(id);
   };
 
   const displayConversation = activeConversation ?? (activeId ? { id: activeId, name: activeId, type: "direct" as const, preview: "", timestamp: "", unreadCount: 0, status: "offline" as const, initials: activeId.slice(0, 2).toUpperCase(), color: "bg-slate-100 text-slate-700", members: [{ id: activeId, name: activeId, role: "Recipient", status: "offline" as const, initials: activeId.slice(0, 2).toUpperCase(), color: "bg-slate-100 text-slate-700" }] } : null);
@@ -60,7 +76,7 @@ export default function Home() {
           </div>
 
           <div className={`grid h-[calc(100vh-150px)] min-h-[520px] overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900 lg:grid-cols-[280px_minmax(0,1fr)] ${showInfo ? "xl:grid-cols-[280px_minmax(0,1fr)_280px]" : "xl:grid-cols-[280px_minmax(0,1fr)]"}`}>
-            <ConversationList conversations={conversations} activeId={activeId ?? ""} onSelect={setActiveId} onStartConversation={startConversation} />
+            <ConversationList conversations={conversations} activeId={activeId ?? ""} onSelect={selectConversation} onStartConversation={startConversation} onJoinGroup={startGroupConversation} />
             {displayConversation ? (
               <>
                 <section className="flex min-h-[560px] min-w-0 flex-col">

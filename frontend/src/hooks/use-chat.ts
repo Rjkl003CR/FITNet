@@ -46,7 +46,7 @@ export function useChat() {
     const service = new ChatGateway({
       onStatusChange: setStatus,
       onMessage: (message) => upsertMessage(message, "sent"),
-    });
+    }, currentUser.id);
     gateway.current = service;
     service.connect();
     return () => service.disconnect();
@@ -75,6 +75,7 @@ export function useChat() {
 
   const disconnect = useCallback(() => gateway.current?.disconnect(), []);
   const reconnect = useCallback(() => gateway.current?.connect(), []);
+  const joinGroup = useCallback((groupId: string) => gateway.current?.joinGroup(groupId) ?? false, []);
 
-  return { messages, status, sendMessage, disconnect, reconnect };
+  return { messages, status, sendMessage, disconnect, reconnect, joinGroup };
 }

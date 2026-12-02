@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 public final class TcpMessagingClient implements Closeable {
     private static final int READ_BUFFER_SIZE = 8192;
     private static final int MAX_MESSAGE_BYTES = 64 * 1024;
+    private static final String ID_PATTERN = "[A-Za-z0-9_.@-]{1,128}";
     private static final long CONNECT_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(10);
 
     private final SocketChannel channel;
@@ -81,10 +82,12 @@ public final class TcpMessagingClient implements Closeable {
         if (closed.get() || !channel.isOpen()) {
             throw new IOException("TCP messaging client is closed.");
         }
-        if (message.length() > MAX_MESSAGE_BYTES) {
+        byte[] messageBytes = message.getBytes(StandardCharsets.UTF_8);
+        if (messageBytes.length > MAX_MESSAGE_BYTES) {
             throw new IOException("Message is too large.");
         }
-        byte[] payload = (message + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] payload = java.util.Arrays.copyOf(messageBytes, messageBytes.length + 1);
+        payload[payload.length - 1] = '\n';
         PendingWrite write = new PendingWrite(ByteBuffer.wrap(payload));
         writeQueue.add(write);
         selector.wakeup();
@@ -94,6 +97,22 @@ public final class TcpMessagingClient implements Closeable {
         if (Thread.currentThread() != ioThread) {
             write.await();
         }
+    }
+
+    public void register(String userId) throws IOException {
+        sendControl("REGISTER", "userId", userId);
+    }
+
+    public void joinGroup(String groupId) throws IOException {
+        sendControl("JOIN_GROUP", "groupId", groupId);
+    }
+
+    private void sendControl(String type, String field, String id) throws IOException {
+        Objects.requireNonNull(id, field);
+        if (!id.matches(ID_PATTERN)) {
+            throw new IllegalArgumentException(field + " must contain 1-128 letters, digits, '.', '_', '@', or '-'.");
+        }
+        send("{\"type\":\"" + type + "\",\"" + field + "\":\"" + id + "\"}");
     }
 
     public boolean isConnected() {
@@ -222,6 +241,7 @@ public final class TcpMessagingClient implements Closeable {
         String user = args.length > 0 ? args[0] : System.getProperty("tcp.user", "student-1");
         try (TcpMessagingClient client = new TcpMessagingClient(host, port, System.out::println);
              var stdin = new java.io.BufferedReader(new java.io.InputStreamReader(System.in, StandardCharsets.UTF_8))) {
+            client.register(user);
             System.out.println("Connected via NIO SocketChannel to " + host + ":" + port + " as " + user);
             String line;
             while ((line = stdin.readLine()) != null) {
@@ -231,11 +251,11 @@ public final class TcpMessagingClient implements Closeable {
                 String payload = line.startsWith("{")
                         ? line
                         : "{\"messageId\":\"" + java.util.UUID.randomUUID() + "\","
-                        + "\"type\":\"GROUP_MESSAGE\","
+                        + "\"type\":\"PUBLIC_MESSAGE\","
                         + "\"senderId\":\"" + escapeJson(user) + "\","
                         + "\"senderName\":\"" + escapeJson(user) + "\","
                         + "\"receiverId\":null,"
-                        + "\"groupId\":\"fitnet-nio-demo\","
+                        + "\"groupId\":null,"
                         + "\"content\":\"" + escapeJson(line) + "\","
                         + "\"timestamp\":\"" + java.time.Instant.now() + "\"}";
                 client.send(payload);

@@ -1,6 +1,7 @@
 package com.fitnet.gateway;
 
 import com.fitnet.messaging.TcpMessagingClient;
+import com.fitnet.messaging.TcpMessagingServer;
 import com.fitnet.presence.PresenceProvider;
 import com.fitnet.presence.PresenceServer;
 import com.fitnet.transfer.FileMetadata;
@@ -82,7 +83,8 @@ public final class GatewayServer implements AutoCloseable {
                             ? 0
                             : Integer.parseInt(System.getProperty("gateway.websocket.port", "8081")),
                     System.getProperty("tcp.host", "127.0.0.1"),
-                    Integer.parseInt(System.getProperty("tcp.port", "6000")));
+                    Integer.parseInt(System.getProperty("tcp.port",
+                            Integer.toString(TcpMessagingServer.DEFAULT_PORT))));
             webSocketServer.start();
         } catch (IOException | RuntimeException e) {
             close();
@@ -98,6 +100,11 @@ public final class GatewayServer implements AutoCloseable {
     synchronized int getPresencePort() {
         if (presenceServer == null) throw new IllegalStateException("Gateway has not started");
         return presenceServer.getPort();
+    }
+
+    synchronized int getWebSocketPort() {
+        if (webSocketServer == null) throw new IllegalStateException("Gateway has not started");
+        return webSocketServer.getPort();
     }
 
     private void handlePresence(HttpExchange exchange, PresenceProvider presence) throws IOException {
@@ -313,6 +320,13 @@ public final class GatewayServer implements AutoCloseable {
                 }
             });
             System.out.println("FITNet WebSocket bridge listening on ws://127.0.0.1:" + serverSocket.getLocalPort() + "/ws/chat");
+        }
+
+        private int getPort() {
+            if (serverSocket == null) {
+                throw new IllegalStateException("WebSocket bridge has not started");
+            }
+            return serverSocket.getLocalPort();
         }
 
         private void handleBrowser(Socket browser) {

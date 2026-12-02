@@ -10,12 +10,14 @@ interface ConversationListProps {
   activeId: string;
   onSelect: (id: string) => void;
   onStartConversation: (recipientId: string) => void;
+  onJoinGroup: (groupId: string) => void;
 }
 
-export function ConversationList({ conversations, activeId, onSelect, onStartConversation }: ConversationListProps) {
+export function ConversationList({ conversations, activeId, onSelect, onStartConversation, onJoinGroup }: ConversationListProps) {
   const [query, setQuery] = useState("");
   const [composerOpen, setComposerOpen] = useState(false);
-  const [recipientId, setRecipientId] = useState("");
+  const [conversationMode, setConversationMode] = useState<"direct" | "group">("direct");
+  const [targetId, setTargetId] = useState("");
   const filtered = useMemo(() => conversations.filter((item) => item.name.toLowerCase().includes(query.toLowerCase())), [conversations, query]);
   return (
     <aside className="hidden min-h-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 md:flex">
@@ -24,7 +26,7 @@ export function ConversationList({ conversations, activeId, onSelect, onStartCon
           <p className="text-base font-bold text-slate-950 dark:text-white">Messages</p>
           <button type="button" aria-label="New conversation" title="New conversation" onClick={() => setComposerOpen(!composerOpen)} className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700 transition hover:bg-blue-100 dark:bg-blue-950/40 dark:text-blue-300"><Plus size={17} /></button>
         </div>
-        {composerOpen && <form onSubmit={(event) => { event.preventDefault(); const recipient = recipientId.trim(); if (!recipient) return; onStartConversation(recipient); setRecipientId(""); setComposerOpen(false); }} className="theme-selected theme-border mb-3 rounded-xl border p-3"><p className="theme-text text-xs font-semibold">New conversation</p><p className="theme-text-secondary mt-1 text-[11px] leading-5">Enter a user ID to start a direct message.</p><div className="mt-3 flex gap-2"><input autoFocus value={recipientId} onChange={(event) => setRecipientId(event.target.value)} placeholder="e.g. student02" aria-label="Recipient user ID" className="theme-input theme-border theme-text min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none" /><button type="submit" disabled={!recipientId.trim()} className="theme-primary rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50">Start</button></div></form>}
+        {composerOpen && <form onSubmit={(event) => { event.preventDefault(); const id = targetId.trim(); if (!id) return; if (conversationMode === "group") onJoinGroup(id); else onStartConversation(id); setTargetId(""); setComposerOpen(false); }} className="theme-selected theme-border mb-3 rounded-xl border p-3"><p className="theme-text text-xs font-semibold">New conversation</p><label className="theme-text-secondary mt-2 block text-[11px]">Conversation type<select value={conversationMode} onChange={(event) => setConversationMode(event.target.value as "direct" | "group")} className="theme-input theme-border theme-text mt-1 w-full rounded-lg border px-2.5 py-2 text-xs"><option value="direct">Direct message</option><option value="group">Join group</option></select></label><p className="theme-text-secondary mt-2 text-[11px] leading-5">{conversationMode === "group" ? "Enter the group ID to join its messages." : "Enter a user ID to start a direct message."}</p><div className="mt-3 flex gap-2"><input autoFocus value={targetId} onChange={(event) => setTargetId(event.target.value)} placeholder={conversationMode === "group" ? "e.g. net-lab" : "e.g. student02"} aria-label={conversationMode === "group" ? "Group ID" : "Recipient user ID"} className="theme-input theme-border theme-text min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none" /><button type="submit" disabled={!targetId.trim()} className="theme-primary rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50">{conversationMode === "group" ? "Join" : "Start"}</button></div></form>}
         <label className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-500 ring-1 ring-transparent focus-within:border-blue-400 focus-within:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
           <Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search conversations" className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-500 dark:text-slate-100" />
         </label>

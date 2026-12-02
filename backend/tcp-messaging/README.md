@@ -1,10 +1,16 @@
 # TCP Messaging (Java NIO)
 
 The TCP messaging broker accepts UTF-8, line-delimited JSON messages on port
-`6000` (configurable via `-Dtcp.port`) and broadcasts validated messages to
-all connected TCP clients. The Java Gateway connects to this broker via
-`TcpMessagingClient`; browser clients connect to the Gateway WebSocket instead
-of opening raw TCP sockets.
+`6000` (configurable via `-Dtcp.port`). Clients register a `userId` after
+connecting, and may join groups using `groupId`. The broker routes
+`PRIVATE_MESSAGE` frames to the sender and connected recipient, routes
+`GROUP_MESSAGE` frames to joined group members, and broadcasts `PUBLIC_MESSAGE`
+frames to all connected clients. `SYSTEM` frames are not routed. Browser clients connect to the
+Gateway WebSocket, not to the raw TCP socket.
+
+The TCP and Gateway modules must use the same `tcp.port` system property when
+overriding the default. Registered IDs must contain 1-128 letters, digits,
+periods, underscores, `@`, or hyphens.
 
 ## Java NIO Implementation
 
@@ -66,6 +72,8 @@ For direct Java integration:
 ```java
 try (TcpMessagingClient client =
              new TcpMessagingClient("127.0.0.1", 6000, System.out::println)) {
+    client.register("u1");
+    client.joinGroup("net-lab");
     client.send("{\"messageId\":\"m1\",\"type\":\"PRIVATE_MESSAGE\","
             + "\"senderId\":\"u1\",\"senderName\":\"Alex\","
             + "\"receiverId\":\"u2\",\"groupId\":null,"

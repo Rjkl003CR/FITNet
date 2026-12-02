@@ -24,7 +24,7 @@ function isChatMessage(value: unknown): value is ChatMessage {
        typeof (message.attachment as Record<string, unknown>).type === "string" &&
        typeof (message.attachment as Record<string, unknown>).size === "number"
      )) &&
-    (message.type === "PRIVATE_MESSAGE" || message.type === "GROUP_MESSAGE" || message.type === "SYSTEM")
+    (message.type === "PRIVATE_MESSAGE" || message.type === "GROUP_MESSAGE" || message.type === "PUBLIC_MESSAGE")
   );
 }
 
@@ -33,8 +33,9 @@ export class ChatGateway {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
   private manuallyClosed = false;
+  private readonly joinedGroups = new Set<string>();
 
-  constructor(private readonly callbacks: GatewayCallbacks) {}
+  constructor(private readonly callbacks: GatewayCallbacks, private readonly userId: string) {}
 
   connect() {
     if (typeof window === "undefined" || !gatewayUrl || this.socket?.readyState === WebSocket.OPEN) {
@@ -46,6 +47,10 @@ export class ChatGateway {
     this.socket = new WebSocket(gatewayUrl);
     this.socket.onopen = () => {
       this.reconnectAttempts = 0;
+      this.sendControl("REGISTER", "userId", this.userId);
+      for (const groupId of this.joinedGroups) {
+        this.sendControl("JOIN_GROUP", "groupId", groupId);
+      }
       this.callbacks.onStatusChange("connected");
     };
     this.socket.onmessage = (event) => {
@@ -70,7 +75,21 @@ export class ChatGateway {
 
   send(message: ChatMessage) {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    if (message.type === "GROUP_MESSAGE" && message.groupId
+      && !this.sendControl("JOIN_GROUP", "groupId", message.groupId)) return false;
     this.socket.send(JSON.stringify(message));
+    return true;
+  }
+
+  joinGroup(groupId: string) {
+    if (!/^[A-Za-z0-9_.@-]{1,128}$/.test(groupId)) return false;
+    this.joinedGroups.add(groupId);
+    return this.sendControl("JOIN_GROUP", "groupId", groupId);
+  }
+
+  private sendControl(type: "REGISTER" | "JOIN_GROUP", field: "userId" | "groupId", id: string) {
+    if (this.socket?.readyState !== WebSocket.OPEN || !/^[A-Za-z0-9_.@-]{1,128}$/.test(id)) return false;
+    this.socket.send(JSON.stringify({ type, [field]: id }));
     return true;
   }
 

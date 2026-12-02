@@ -51,13 +51,13 @@ The Next.js frontend provides the user interface, while the Java Gateway connect
                    HTTP / WebSocket
                           |
                     JAVA GATEWAY
-                      Port 8080
+              HTTP 8080 / WebSocket 8081
                           |
        +------------------+------------------+
        |                  |                  |
        |                  |                  |
   TCP Messaging      UDP Presence      Multicast
-   Port 5001          Port 5002        Port 5003
+   Port 6000          Port 5002        Port 5003
        |                  |                  |
   TCP Server          UDP Server       Multicast
   Socket              Datagram         Communication
@@ -326,8 +326,9 @@ Proposed local development ports:
 
 | Service | Protocol | Port / Address |
 |---|---|---|
-| Java Gateway | HTTP / WebSocket | 8080 |
-| TCP Messaging | TCP | 5001 |
+| Java Gateway | HTTP | 8080 |
+| Gateway WebSocket bridge | WebSocket | 8081 |
+| TCP Messaging | TCP | 6000 |
 | UDP Presence | UDP | 5002 |
 | Multicast Announcements | UDP Multicast | 239.10.10.10:5003 |
 | Secure File Transfer | TLS over TCP | 5004 |

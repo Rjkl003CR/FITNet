@@ -3,3 +3,5 @@ com\fitnet\messaging\TcpMessagingServer$MessageJson.class
 com\fitnet\messaging\TcpMessagingClient$PendingWrite.class
 com\fitnet\messaging\TcpMessagingServer.class
 com\fitnet\messaging\TcpMessagingServer$ClientSession.class
+com\fitnet\messaging\TcpMessagingServer$MessageJson$ParsedMessage.class
+com\fitnet\messaging\TcpMessagingServer$MessageJson$JsonParser.class
