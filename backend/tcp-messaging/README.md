@@ -72,3 +72,101 @@ try (TcpMessagingClient client =
             + "\"content\":\"Hello\",\"timestamp\":\"2026-11-28T10:00:00Z\"}");
 }
 ```
+
+## Executor-Based Multithreading Demonstration
+
+The `com.fitnet.messaging.concurrent` package is a separate blocking-I/O
+implementation used to demonstrate managed multithreading. It does not replace
+the NIO broker above. Its accept thread delegates each connected socket to a
+fixed `ExecutorService`, while a `ConcurrentHashMap` protects the registered
+client state and each client has a synchronized writer.
+
+### Build and test
+
+Requirements:
+
+- JDK 21 or newer
+- Maven 3.9 or newer
+
+From the `backend` directory:
+
+```bash
+mvn -pl tcp-messaging -am test
+```
+
+The concurrency suite verifies simultaneous senders, abrupt disconnects,
+duplicate usernames, pool saturation, protocol errors, and graceful shutdown.
+
+### Start the multithreaded server
+
+```bash
+mvn -pl tcp-messaging -am compile
+java -cp tcp-messaging/target/classes \
+  com.fitnet.messaging.concurrent.ConcurrentMessagingServer
+```
+
+The server listens on port `6001` by default with 20 worker threads. Override these
+values with JVM system properties:
+
+```bash
+java -Dconcurrent.port=7001 -Dconcurrent.pool.size=5 \
+  -cp tcp-messaging/target/classes \
+  com.fitnet.messaging.concurrent.ConcurrentMessagingServer
+```
+
+On Windows PowerShell, replace `/` in the classpath with `\` and enter the
+command on one line.
+
+### Line protocol
+
+Every connection sends UTF-8 commands separated by newlines. The first command
+must register a unique username.
+
+| Client command | Server response or behavior |
+|---|---|
+| `JOIN|alice` | Registers `alice`; the connection remains open. |
+| `CHAT|Hello` | Broadcasts `CHAT|alice|Hello` to every registered client. |
+| `QUIT` | Unregisters and closes that client connection. |
+| Invalid command | Returns an `ERROR|...` line only to its sender. |
+
+Usernames are 1-32 characters and may contain letters, digits, `_`, `-`, and
+`.`. Commands longer than 8,192 characters are rejected. During graceful
+shutdown, registered clients receive `SERVER|SHUTDOWN`.
+
+### Five-client evaluation demo
+
+Start the server, then open five terminals and connect each one with Netcat:
+
+```bash
+nc 127.0.0.1 6001
+```
+
+In the five terminals, enter one unique join command per client:
+
+```text
+JOIN|student1
+JOIN|student2
+JOIN|student3
+JOIN|student4
+JOIN|student5
+```
+
+Enter `CHAT|Hello campus` in any client. All five terminals should display:
+
+```text
+CHAT|student1|Hello campus
+```
+
+Close one terminal abruptly, then send another chat from a remaining client to
+show that other worker threads continue normally. Stop the server with
+`Ctrl+C`; connected clients receive the shutdown notification.
+
+### Two-minute explanation
+
+1. The main thread blocks only in `ServerSocket.accept()`.
+2. Every accepted socket is submitted to a fixed `ExecutorService`.
+3. `ConcurrentHashMap.putIfAbsent()` makes username registration atomic.
+4. Per-client synchronized writers prevent simultaneous broadcasts from
+   interleaving bytes.
+5. `finally` unregisters disconnected clients, while `close()` shuts down the
+   socket and executor resources.
